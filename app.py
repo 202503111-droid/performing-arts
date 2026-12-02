@@ -442,7 +442,7 @@ with st.expander("용어 풀이"):
         f"- **성장 지수({BASE_YEAR}년 = 100):** 그 달까지 **최근 12개월 합계**가 {BASE_YEAR}년 연간 합계의 몇 %인가. ex) 200이면 {BASE_YEAR}년의 두 배.\n"
         "- **장당 평균 가격:** 예매액 ÷ 예매수 (만 원).\n"
         f"- **물가 반영 가격:** (월별 예매액 ÷ 그 달 물가)를 12개월 합산해 총 예매수로 나눈 값. 그 달 물가 = 월별 소비자물가지수 ÷ {BASE_YEAR}년 평균.\n"
-        "- **물가 상승(물가 요인):** 명목 예매액 배수 ÷ 물가 반영 예매액 배수. 예매액이 많은 달의 물가에 더 큰 비중.\n"
+        "- **물가 요인:** 명목 예매액 배수 ÷ 물가 반영 예매액 배수. 예매액이 많은 달의 물가에 더 큰 비중.\n"
         "- **성장의 구성:** 명목 예매액 = 예매수 × 장당 가격(물가 반영) × 물가 요인. 몫은 로그 기준, 합 100%.\n"
         "- **비중:** 7개 장르 합계 중 각 장르의 몫."))
 
@@ -498,11 +498,11 @@ with tab_price:
         rows = [{"장르": name(gname),
                  "장당 가격·명목": round(dec_all.loc[gname, "장당 가격(명목)"] * 100, 1),
                  "장당 가격·물가 반영": round(dec_all.loc[gname, "장당 가격(물가 반영)"] * 100, 1),
-                 "물가 상승": round(dec_all.loc[gname, "물가 요인"] * 100, 1)}
+                 "물가 요인": round(dec_all.loc[gname, "물가 요인"] * 100, 1)}
                 for gname in ALL if gname in dec_all.index and not dec_all.loc[gname].isna().all()]
         st.dataframe(pd.DataFrame(rows), hide_index=True)
-        st.caption(md("명목 = 물가 반영 × 물가 상승. 물가 반영: 월별 예매액을 그 달 물가로 나눈 뒤 12개월 합산. "
-                      "물가 상승: 예매액이 많은 달의 물가에 더 큰 비중."))
+        st.caption(md("명목 = 물가 반영 × 물가 요인. 물가 반영: 월별 예매액을 그 달 물가로 나눈 뒤 12개월 합산. "
+                      "물가 요인: 예매액이 많은 달의 물가에 더 큰 비중."))
 
     if dec_all is not None:
         rows = []
