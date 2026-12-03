@@ -176,7 +176,7 @@ def add_covid_band(fig: go.Figure, x_min: pd.Timestamp, x_max: pd.Timestamp):
     fig.add_shape(type="rect", xref="x", yref="paper", x0=max(a, x_min), x1=min(b, x_max), y0=0, y1=1,
                   fillcolor="#eef1f6", opacity=0.9, line_width=0, layer="below")
     fig.add_annotation(x=max(a, x_min), xref="x", y=1.0, yref="paper", yanchor="bottom", xanchor="left",
-                       text="참고: 국내 첫 확진(2020.01)~거리두기 전면 해제(2022.04)", showarrow=False,
+                       text="참고: 국내 첫 코로나 확진(2020.01)~거리두기 전면 해제(2022.04)", showarrow=False,
                        font=dict(size=11, color="#6b7380"))
 
 
