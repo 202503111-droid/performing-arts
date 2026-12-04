@@ -2,6 +2,7 @@
 
 질문: 2019년 이후 공연예술(전체와 장르별)은 얼마나 성장했고, 그 성장의 주된 요인은 관객 수와 가격 중 무엇인가?
 자료: 예술경영지원센터 공연예술통합전산망(KOPIS) 예매통계 장르별통계 (월 단위로 조회해 합침)
+      KOPIS 예매통계 가격대별통계 — 장르별 가격대(7구간) 티켓 장수·금액 (티켓값 상승 탭)
       국가데이터처(통계청) 소비자물가지수 총지수(2020=100) 월별 — 물가 비교·물가 반영 계산용
 """
 from pathlib import Path
@@ -14,14 +15,15 @@ import streamlit as st
 st.set_page_config(page_title="공연예술 장르별 성장 양상", layout="wide")
 
 # ---------------------------------------------------------------- 설정
-DATA_PATH = Path(__file__).parent / "data" / "kopis_genre_monthly.csv"
-CPI_PATH = Path(__file__).parent / "data" / "cpi_monthly.csv"
+DATA_PATH = Path(file).parent / "data" / "kopis_genre_monthly.csv"
+CPI_PATH = Path(file).parent / "data" / "cpi_monthly.csv"
+BAND_PATH = Path(file).parent / "data" / "kopis_price_band_monthly.csv"
 DATA_DATE = "2026-11-26"       # 자료를 내려받은 날(KOPIS 최종집계 시점)
+BAND_DATA_DATE = "2026-12-04"  # 가격대별 통계를 내려받은 날(장르별 통계와 따로 조회)
 def window_label(end_month):
     """종료 월을 포함해 거꾸로 12개월인 기간을 '2025.11~2026.10'처럼 돌려준다."""
     e = pd.Period(end_month, freq="M")
     return f"{(e - 11).strftime('%Y.%m')}~{e.strftime('%Y.%m')}"
-
 
 LAST_MONTH = "2026-10"         # 마지막으로 끝난 달 (2026-11은 11/25까지의 부분 자료라 제외)
 BASE_YEAR = 2019               # 비교 기준 연도 (물가 반영 금액은 이 해의 평균 물가 기준 가격)
@@ -40,21 +42,22 @@ GRID = "#e8ebf0"
 FONT = "Pretendard, 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif"
 # 참고 구간(국내 첫 확진 ~ 사회적 거리두기 전면 해제). 설명용 음영이며 분석 기준이 아니다.
 COVID_SPAN = ("2020-01-20", "2022-04-18")
+# 가격대 구간(명목 금액). 파일의 구간 이름 → 화면 표시 이름
+BANDS = ["0원", "3만원미만", "3만원이상~5만원미만", "5만원이상~7만원미만", "7만원이상~10만원미만", "10만원이상~15만원미만", "15만원이상"]
+BAND_LABEL = ["0원", "3만원 미만", "3~5만원", "5~7만원", "7~10만원", "10~15만원", "15만원 이상"]
+HIGH_BANDS = BANDS[5:]         # 10만원 이상
 GROWTH_VIEW = "성장 (2019년 = 100)"
 LEVEL_VIEW = "실제 값 (월별)"
-
 
 def name(g: str) -> str:
     return LABEL.get(g, g)
 
-
 def md(text: str) -> str:
     """마크다운 문장용: ~ 사이의 글자에 취소선이 생기지 않도록 ~를 이스케이프."""
-    return text.replace("~", "\\~")
+    return text.replace("~", "\~")
 
 def qlabel(ts: pd.Timestamp) -> str:
     return f"{ts.year}Q{ts.quarter}"
-
 
 # ---------------------------------------------------------------- 데이터/계산
 @st.cache_data
@@ -74,23 +77,33 @@ def load_data():
     price = cpi[cpi["월"] <= LAST_MONTH].set_index("날짜")["물가"].sort_index()
     return df, price
 
+@st.cache_data
+def load_bands():
+    b = pd.read_csv(BAND_PATH, encoding="utf-8-sig")
+    return b[b["월"] <= LAST_MONTH].copy()
+
+def band_profile(b: pd.DataFrame, genre: str, first: str, last: str) -> pd.DataFrame:
+    """first~last 월(포함)의 가격대별 총 티켓판매수(장)·총 티켓판매액(천원). '합계'는 모든 장르(복합·대중무용 포함)."""
+    x = b[(b["월"] >= first) & (b["월"] <= last)]
+    if genre != "합계":
+        x = x[x["장르"] == genre]
+    return x.groupby("구간")[["총판매수", "총판매액_천원"]].sum().reindex(BANDS).fillna(0)
+
+def band_summary(p: pd.DataFrame):
+    """가격대별 비중(%)과 장당 가격(천원). 판매 장수가 0이면 None."""
+    n, e = p["총판매수"], p["총판매액_천원"]
+    if n.sum() <= 0 or e.sum() <= 0:
+        return None
+    paid = n.sum() - n["0원"]
+    return {"장수 비중": n / n.sum() * 100, "금액 비중": e / e.sum() * 100,
+            "장당 가격": e.sum() / n.sum(), "유료만 장당 가격": e.sum() / paid if paid > 0 else np.nan,
+            "무료 비중": n["0원"] / n.sum() * 100, "고가 비중": n[HIGH_BANDS].sum() / n.sum() * 100}
 
 def monthly_wide(df: pd.DataFrame, metric: str) -> pd.DataFrame:
     return df.pivot(index="날짜", columns="장르", values=metric).sort_index()
 
-
-def to_quarterly(w: pd.DataFrame) -> pd.DataFrame:
-    """3개월이 모두 있는 분기만 합산. 인덱스는 분기 첫 달."""
-    per = w.index.to_period("Q")
-    full = w.groupby(per).size()
-    full = full[full == 3].index
-    q = w.groupby(per).sum().loc[full]
-    q.index = q.index.to_timestamp()
-    return q
-
 def last12(w, end_ts: pd.Timestamp):
     return w[(w.index <= end_ts) & (w.index > end_ts - pd.DateOffset(months=12))]
-
 
 def rolling_index(w: pd.DataFrame, denom: pd.DataFrame = None) -> pd.DataFrame:
     """각 달까지 '최근 12개월 합계'가 BASE_YEAR 연간 합계의 몇 %인지(2019-12 이후).
@@ -111,12 +124,10 @@ def rolling_index(w: pd.DataFrame, denom: pd.DataFrame = None) -> pd.DataFrame:
         out = (roll / rd.where(rd > 0)) / bp.where(bp > 0) * 100
     return out[out.index >= start]
 
-
 def rolling_price_level(price: pd.Series) -> pd.Series:
     """소비자물가의 최근 12개월 평균이 기준 연도 평균의 몇 %인가(2019-12 이후)."""
     out = price.rolling(12, min_periods=12).mean() * 100
     return out[out.index >= pd.Timestamp(f"{BASE_YEAR}-12-01")]
-
 
 def decompose(wa_n: pd.DataFrame, wa_r: pd.DataFrame, wc: pd.DataFrame, end_ts: pd.Timestamp):
     """종료 월까지 최근 12개월을 BASE_YEAR 12개월과 비교한 배수(기준 연도 = 1)와 그 구성.
@@ -138,7 +149,6 @@ def decompose(wa_n: pd.DataFrame, wa_r: pd.DataFrame, wc: pd.DataFrame, end_ts: 
     out.loc[~ok.to_numpy()] = np.nan
     return out
 
-
 def contributions(row: pd.Series) -> dict:
     """명목 예매액 성장(로그)을 세 요인으로 나눈 몫(%). 성장하지 않았거나 계산할 수 없으면 빈 dict."""
     vals = row[["예매수", "장당 가격(물가 반영)", "물가 요인", "명목 예매액"]]
@@ -149,12 +159,10 @@ def contributions(row: pd.Series) -> dict:
             "가격(물가 반영)": float(np.log(row["장당 가격(물가 반영)"])) / la * 100,
             "물가 상승": float(np.log(row["물가 요인"])) / la * 100}
 
-
 def in_range(s: pd.DataFrame, unit: str, start_ts: pd.Timestamp, end_ts: pd.Timestamp) -> pd.DataFrame:
     if unit == "월별":
         return s[(s.index >= start_ts) & (s.index <= end_ts)]
     return s[(s.index >= start_ts) & (s.index + pd.DateOffset(months=2) <= end_ts)]
-
 
 # ---------------------------------------------------------------- 차트
 def style(fig: go.Figure) -> go.Figure:
@@ -168,7 +176,6 @@ def style(fig: go.Figure) -> go.Figure:
     fig.update_yaxes(gridcolor=GRID, zeroline=False, linecolor=GRID)
     return fig
 
-
 def add_covid_band(fig: go.Figure, x_min: pd.Timestamp, x_max: pd.Timestamp):
     a, b = pd.Timestamp(COVID_SPAN[0]), pd.Timestamp(COVID_SPAN[1])
     if b < x_min or a > x_max:
@@ -178,7 +185,6 @@ def add_covid_band(fig: go.Figure, x_min: pd.Timestamp, x_max: pd.Timestamp):
     fig.add_annotation(x=max(a, x_min), xref="x", y=1.0, yref="paper", yanchor="bottom", xanchor="left",
                        text="참고: 국내 첫 코로나 확진(2020.01)~거리두기 전면 해제(2022.04)", showarrow=False,
                        font=dict(size=11, color="#6b7380"))
-
 
 def make_line_figure(s: pd.DataFrame, genres: list, ytitle: str, ref100: bool, quarterly: bool,
                      cpi: pd.Series = None, hover_suffix: str = "") -> go.Figure:
@@ -206,19 +212,18 @@ def make_line_figure(s: pd.DataFrame, genres: list, ytitle: str, ref100: bool, q
         add_covid_band(fig, xs[0], xs[1])
     return style(fig)
 
-
-def make_share_figure(share: pd.DataFrame) -> go.Figure:
+def make_band_figure(s0: pd.Series, s1: pd.Series, label0: str, label1: str, ytitle: str) -> go.Figure:
+    """가격대별 비중 막대. 2019년 연간(회색)과 최근 12개월(남색)을 나란히."""
     fig = go.Figure()
-    xs = [qlabel(t) for t in share.index]
-    for g in GENRES:
+    for sr, lab, color in [(s0, label0, "#9aa0a8"), (s1, label1, NAVY)]:
         fig.add_trace(go.Bar(
-            x=xs, y=share[g], name=name(g), marker=dict(color=COLORS[g], line=dict(color="white", width=2)),
-            hovertemplate="<b>" + name(g) + "</b><br>%{x}<br>%{y:.1f}%<extra></extra>"))
-    fig.update_layout(barmode="stack")
-    fig.update_yaxes(title="7개 장르 중 비중 (%)", range=[0, 100])
-    fig.update_xaxes(type="category", tickangle=-45)
+            x=BAND_LABEL, y=sr.to_numpy(), name=lab, marker=dict(color=color), text=[f"{v:.0f}%" for v in sr],
+            textposition="outside", cliponaxis=False,
+            hovertemplate="<b>" + lab + "</b><br>%{x}<br>%{y:.1f}%<extra></extra>"))
+    fig.update_layout(barmode="group", bargap=0.25)
+    fig.update_yaxes(title=ytitle)
+    fig.update_xaxes(type="category")
     return style(fig)
-
 
 def make_quadrant_figure(dec_all: pd.DataFrame, inc: pd.Series) -> go.Figure:
     """관객 수 배수(가로) vs 물가 반영 가격 배수(세로). 점 크기 = 예매액 증가분. 전체 공연은 회색 마름모."""
@@ -245,7 +250,6 @@ def make_quadrant_figure(dec_all: pd.DataFrame, inc: pd.Series) -> go.Figure:
     fig.update_layout(showlegend=False)
     return style(fig)
 
-
 # ---------------------------------------------------------------- 문장
 def result_table(dec, ttm_amount, base_amount):
     """결론 표: 행 = 전체 공연 + 7개 장르, 열 = 예매액·예매수·장당 가격(2019년 연간 = 100%) + 비중(7개 장르 중)."""
@@ -266,7 +270,6 @@ def result_table(dec, ttm_amount, base_amount):
                        "성장 기여도": [contrib[g] for g in idx]})
     return df.set_index("장르")
 
-
 def style_extremes(df):
     """7개 장르 중 열별 최고는 굵은 파란색, 최저는 굵은 주황색 (전체 공연 행은 제외하고 비교)."""
     genre_rows = [name(g) for g in GENRES if name(g) in df.index]
@@ -283,7 +286,6 @@ def style_extremes(df):
 
     return df.style.apply(paint, axis=0).format("{:,.0f}%", na_rep="-").format("{:,.1f}%", subset=["비중"], na_rep="-").format("{:+,.0f}%p", subset=["성장 기여도"], na_rep="-")
 
-
 def result_sentences(dec, top_inc: str = None) -> list:
     out = []
     if dec is not None:
@@ -291,26 +293,24 @@ def result_sentences(dec, top_inc: str = None) -> list:
             if g and g in dec.index:
                 c = contributions(dec.loc[g])
                 if c:
-                    out.append(f"**{lead} 성장의 구성** (로그 기준): 관객 수 {c['관객 수']:.0f}%, "
+                    out.append(f"{lead} 성장의 구성 (로그 기준): 관객 수 {c['관객 수']:.0f}%, "
                                f"가격(물가 반영) {c['가격(물가 반영)']:.0f}%, 물가 {c['물가 상승']:.0f}%")
     return out
 
-
 def limit_lines(neg_months: int, share: float) -> list:
     return [
-        "**예매액:** 예매일자 기준(공연일 아님), 주최자 수익 아님."
+        "예매액: 예매일자 기준(공연일 아님), 주최자 수익 아님."
         + (f" 선택 기간에 월 값이 음수인 경우 {neg_months}건(취소 집중)." if neg_months else " 취소가 몰린 달은 음수 가능."),
-        "**코로나 시기 하락:** 수요 감소 + 대규모 취소가 섞인 값.",
-        "**2019년 기준이 낮음:** 2019.6.25 공연법 개정으로 전송이 의무화됨. 그 전 집계는 불완전해 2019년 상반기가 하반기보다 크게 낮고, 2019년 대비 성장에 집계 확대가 섞임.",
-        "**물가 반영:** 소비자물가지수(총지수) 기준이라 공연 고유의 물가와 다를 수 있음.",
-        "**장당 가격 상승:** 좌석 등급·할인·공연 구성 변화를 포함하므로 가격 인상만을 뜻하지 않음.",
-        "**월별 변동:** 월별 장당 가격은 그 달 판매 공연 구성에 따라 크게 흔들려 12개월 합계로 비교.",
-        "**규모 차이:**" + (f" 대중음악이 7개 장르의 {share:.0f}%." if not pd.isna(share) else "")
+        "코로나 시기 하락: 수요 감소 + 대규모 취소가 섞인 값.",
+        "2019년 기준이 낮음: 2019.6.25 공연법 개정으로 전송이 의무화됨. 그 전 집계는 불완전해 2019년 상반기가 하반기보다 크게 낮고, 2019년 대비 성장에 집계 확대가 섞임.",
+        "물가 반영: 소비자물가지수(총지수) 기준이라 공연 고유의 물가와 다를 수 있음.",
+        "장당 가격 상승: 좌석 등급·할인·공연 구성 변화를 포함하므로 가격 인상만을 뜻하지 않음.",
+        "월별 변동: 월별 장당 가격은 그 달 판매 공연 구성에 따라 크게 흔들려 12개월 합계로 비교.",
+        "규모 차이:" + (f" 대중음악이 7개 장르의 {share:.0f}%." if not pd.isna(share) else "")
         + " 서커스/마술·국악·무용은 소수 공연에도 지수가 크게 흔들려 장르 간 동일 비교는 부적절.",
-        "**집계 범위:** 전산 발권 공연만 포함. 수기 발권·무료 공연은 제외되어 과소 집계 가능.",
-        "**대상:** 공연 티켓 시장. 음원·스트리밍 등 다른 문화 소비는 제외. 복합·대중무용은 규모가 작아 개별 표시 없이 전체에만 포함.",
+        "집계 범위: 전산 발권 공연만 포함. 수기 발권·무료 공연은 제외되어 과소 집계 가능.",
+        "대상: 공연 티켓 시장. 음원·스트리밍 등 다른 문화 소비는 제외. 복합·대중무용은 규모가 작아 개별 표시 없이 전체에만 포함.",
     ]
-
 
 # ================================================================ 화면
 df, price_s = load_data()
@@ -361,27 +361,22 @@ wa_n, wa_r, wc = monthly_wide(df, "순예매액"), monthly_wide(df, "실질예�
 dec = decompose(wa_n, wa_r, wc, end_ts)
 mrow = dec.loc[[g for g in GENRES if g in dec.index]] if dec is not None else None
 
-
 def share_of(frame: pd.DataFrame):
     """7개 장르 중 대중음악의 몫(%, 예매액 기준). 12개월이 모두 있고 합계가 양수일 때만."""
     f = frame[GENRES]
     return float(f["대중음악"].sum() / f.sum().sum() * 100) if len(f) == 12 and f.sum().sum() > 0 else np.nan
-
 
 share_ttm = share_of(last12(wa_n, end_ts))
 # 예매액이 2019년 연간보다 가장 많이 늘어난 장르(규모 차이를 보완하려고 증가율이 아니라 증가분 기준)
 _inc = (last12(wa_n, end_ts)[GENRES].sum() - wa_n[wa_n.index.year == BASE_YEAR][GENRES].sum()) if len(last12(wa_n, end_ts)) == 12 else None
 top_inc = None if _inc is None or _inc.isna().all() or end_ts <= pd.Timestamp(f"{BASE_YEAR}-12-01") else _inc.idxmax()
 
-
 _l12 = last12(price_s, end_ts)
 cpi_end = float(_l12.mean() * 100) if len(_l12) == 12 and end_ts > pd.Timestamp(f"{BASE_YEAR}-12-01") else np.nan
-
 
 def window(s):
     """선택한 시작~종료 월로 자른다(월 단위 인덱스)."""
     return s[(s.index >= start_ts) & (s.index <= end_ts)]
-
 
 # ---------------------------------------------------------------- 핵심 지표
 def kpi(col, title: str, value: str, sub: str, help_text: str):
@@ -389,7 +384,6 @@ def kpi(col, title: str, value: str, sub: str, help_text: str):
         with st.container(border=True):
             st.metric(title, value, help=help_text)
             st.caption(md(sub))
-
 
 st.caption(md(f"{start} ~ {end} · 핵심 지표: 종료 월까지 최근 12개월 ÷ 2019년 연간"))
 k0, k1, k2, k3 = st.columns(4)
@@ -419,12 +413,10 @@ else:
         f"{_inc[top_inc] / _t19 * 100:+,.0f}%p (전체 {_all_inc / _t19 * 100:+,.0f}%p 중, 증가분 {_inc[top_inc]:,.0f}억 원)",
         "증가분 = 최근 12개월 예매액 − 2019년 연간 예매액. 성장 기여도 = 증가분 ÷ 2019년 전체 예매액. 7개 장르 중 가장 큰 장르.")
 
-
 def share_by_genre(frame: pd.DataFrame):
     """7개 장르 중 각 장르의 몫(%, 예매액 기준). 12개월이 모두 있고 합계가 양수일 때만."""
     f = frame[GENRES]
     return f.sum() / f.sum().sum() * 100 if len(f) == 12 and f.sum().sum() > 0 else None
-
 
 _sh_now = share_by_genre(last12(wa_n, end_ts))
 _sh_base = None if end_ts <= pd.Timestamp(f"{BASE_YEAR}-12-01") else share_by_genre(wa_n[wa_n.index.year == BASE_YEAR])
@@ -438,20 +430,21 @@ else:
 
 with st.expander("용어 풀이"):
     st.markdown(md(
-        "- **예매액(예매수):** 예매에서 취소를 뺀 티켓 금액(장수). 티켓을 산 날짜로 집계.\n"
-        f"- **성장 지수({BASE_YEAR}년 = 100):** 그 달까지 **최근 12개월 합계**가 {BASE_YEAR}년 연간 합계의 몇 %인가. ex) 200이면 {BASE_YEAR}년의 두 배.\n"
-        "- **장당 평균 가격:** 예매액 ÷ 예매수 (만 원).\n"
-        f"- **물가 반영 가격:** (월별 예매액 ÷ 그 달 물가)를 12개월 합산해 총 예매수로 나눈 값. 그 달 물가 = 월별 소비자물가지수 ÷ {BASE_YEAR}년 평균.\n"
-        "- **물가 요인:** 명목 예매액 배수 ÷ 물가 반영 예매액 배수. 예매액이 많은 달의 물가에 더 큰 비중.\n"
-        "- **성장의 구성:** 명목 예매액 = 예매수 × 장당 가격(물가 반영) × 물가 요인. 몫은 로그 기준, 합 100%.\n"
-        "- **비중:** 7개 장르 합계 중 각 장르의 몫."))
+        "- 예매액(예매수): 예매에서 취소를 뺀 티켓 금액(장수). 티켓을 산 날짜로 집계.\n"
+        f"- 성장 지수({BASE_YEAR}년 = 100): 그 달까지 최근 12개월 합계가 {BASE_YEAR}년 연간 합계의 몇 %인가. ex) 200이면 {BASE_YEAR}년의 두 배.\n"
+        "- 장당 평균 가격: 예매액 ÷ 예매수 (만 원).\n"
+        f"- 물가 반영 가격: (월별 예매액 ÷ 그 달 물가)를 12개월 합산해 총 예매수로 나눈 값. 그 달 물가 = 월별 소비자물가지수 ÷ {BASE_YEAR}년 평균.\n"
+        "- 물가 요인: 명목 예매액 배수 ÷ 물가 반영 예매액 배수. 예매액이 많은 달의 물가에 더 큰 비중.\n"
+        "- 성장의 구성: 명목 예매액 = 예매수 × 장당 가격(물가 반영) × 물가 요인. 몫은 로그 기준, 합 100%.\n"
+        "- 비중: 7개 장르 합계 중 각 장르의 몫.\n"
+        "- 가격대 비중: 한 장르의 티켓 장수(금액) 중 각 가격대 티켓의 몫. 구간은 명목 금액.\n"
+        "- 유료만 장당 가격: 0원 티켓을 뺀 예매액 ÷ 예매수."))
 
-tab_rev, tab_cnt, tab_price, tab_share = st.tabs(["예매액", "예매수", "장당 가격과 물가", "장르 비중"])
+tab_rev, tab_cnt, tab_price, tab_band = st.tabs(["예매액", "예매수", "장당 가격과 물가", "티켓값 상승"])
 
 growth_note = ("각 점: 그 달까지 최근 12개월 합계 ÷ 2019년 연간(2019-12 = 100). "
                "음영: 참고용 코로나 구간(첫 확진~거리두기 전면 해제), 분석 기준 아님.")
 level_note = "월별 값. 계절성이 있고, 취소가 몰린 달은 작아지거나 음수. 소규모 장르는 성장 보기에서 비교."
-
 
 def growth_tab(w_all: pd.DataFrame, level_title: str, key: str, label: str):
     view = st.radio("보기", [GROWTH_VIEW, LEVEL_VIEW], horizontal=True, key=key)
@@ -473,21 +466,20 @@ def growth_tab(w_all: pd.DataFrame, level_title: str, key: str, label: str):
             st.plotly_chart(make_line_figure(mv, genres, level_title, ref100=False, quarterly=False))
             st.caption(md(level_note))
 
-
 with tab_rev:
-    st.markdown(md("**예매액 추이**(티켓 판매 금액 = 총 예매액 − 취소액)"))
+    st.markdown(md("예매액 추이(티켓 판매 금액 = 총 예매액 − 취소액)"))
     growth_tab(wa_n, "억 원", "rev_view", "예매액")
 
 with tab_cnt:
-    st.markdown(md("**예매수 추이**(티켓 판매 장수 = 총 예매수 − 취소수)"))
+    st.markdown(md("예매수 추이(티켓 판매 장수 = 총 예매수 − 취소수)"))
     growth_tab(wc, "만 장", "cnt_view", "예매수")
 
 with tab_price:
     ALL = TOTAL + GENRES
     last_ts = pd.Timestamp(LAST_MONTH + "-01")
     dec_all = decompose(wa_n, wa_r, wc, last_ts)
-    st.markdown(md("**장당 평균 가격**(예매액 ÷ 예매수): 물가보다 더 올랐나? 소비자물가지수는 이 탭에서만 사용. "
-                   f"장르·기간 선택과 무관하게 **전체 장르·전체 기간(2019~{LAST_MONTH.replace('-', '.')})** 표시."))
+    st.markdown(md("장당 평균 가격(예매액 ÷ 예매수): 물가보다 더 올랐나? 소비자물가지수는 이 탭에서만 사용. "
+                   f"장르·기간 선택과 무관하게 전체 장르·전체 기간(2019~{LAST_MONTH.replace('-', '.')}) 표시."))
     g = rolling_index(wa_n, denom=wc)
     st.plotly_chart(make_line_figure(g, ALL, "2019년 연간 = 100 (최근 12개월 기준)", ref100=True, quarterly=False,
                                      cpi=rolling_price_level(price_s), hover_suffix=" (최근 12개월)"))
@@ -530,17 +522,46 @@ with tab_price:
             st.caption(md("최근 12개월 ÷ 2019년 연간. 점 크기: 예매액 증가분(억 원). 오른쪽일수록 관객 증가, 위쪽일수록 물가 이상의 가격 상승. "
                           "회색 마름모: 전체 공연. 규모가 작은 장르는 기준에 따라 크게 흔들림."))
 
-with tab_share:
-    st.markdown(md("**7개 장르 비중**(분기별, 명목 예매액 기준). 장르 구성 변화 확인용."))
-    qa = to_quarterly(wa_n)[GENRES]
-    qa = in_range(qa, "분기별", start_ts, end_ts)
-    qa = qa[(qa > 0).all(axis=1)]            # 취소가 몰려 음수가 된 분기는 비중을 계산하지 않음
-    if qa.empty:
-        st.warning("선택 기간에 비중을 계산할 분기 없음. 기간을 넓힐 것.")
+with tab_band:
+    st.markdown(md("티켓값 상승: 같은 티켓이 비싸졌나, 비싼 티켓이 더 팔렸나? 가격대별 통계로 2019년 연간과 최근 12개월 비교. "
+                   "왼쪽의 장르·기간 선택과 무관하게 2019년 연간 vs 최근 12개월로 고정."))
+    bd = load_bands()
+    recent_first = (pd.Period(LAST_MONTH, freq="M") - 11).strftime("%Y-%m")
+    lab0, lab1 = f"{BASE_YEAR}년 연간", window_label(LAST_MONTH)
+    c_pick, c_view = st.columns(2)
+    with c_pick:
+        pick = st.selectbox("장르", TOTAL + GENRES, format_func=name, key="band_genre")
+    with c_view:
+        bview = st.radio("보기", ["장수 비중", "금액 비중"], horizontal=True, key="band_view",
+                         help="장수: 판매 장수 중 가격대별 몫. 금액: 판매액 중 가격대별 몫.")
+    b0 = band_summary(band_profile(bd, pick, f"{BASE_YEAR}-01", f"{BASE_YEAR}-12"))
+    b1 = band_summary(band_profile(bd, pick, recent_first, LAST_MONTH))
+    if b0 is None or b1 is None:
+        st.warning("선택한 장르의 가격대 자료가 부족함.")
     else:
-        share = qa.div(qa.sum(axis=1), axis=0) * 100
-        st.plotly_chart(make_share_figure(share))
-        st.caption(md("예매액이 음수인 분기는 제외. 비중이 작은 장르는 막대에서 안 보일 수 있음."))
+        st.markdown(md(f"{name(pick)}: 10만원 이상 티켓 {b0['고가 비중']:.0f}% → {b1['고가 비중']:.0f}% (장수 기준), "
+                       f"0원 티켓 {b0['무료 비중']:.0f}% → {b1['무료 비중']:.0f}%."))
+        st.plotly_chart(make_band_figure(b0[bview], b1[bview], lab0, lab1,
+                                         "티켓 장수 중 비중 (%)" if bview == "장수 비중" else "티켓 금액 중 비중 (%)"))
+        st.caption(md("가격대 구간은 명목 금액이라 물가 때문에 같은 티켓이 윗구간으로 옮겨 간 효과가 섞임. "
+                      "같은 공연이 비싸진 것인지 비싼 공연이 늘어난 것인지는 구분하지 못함."))
+
+    rows = []
+    for g_ in TOTAL + GENRES:
+        x0 = band_summary(band_profile(bd, g_, f"{BASE_YEAR}-01", f"{BASE_YEAR}-12"))
+        x1 = band_summary(band_profile(bd, g_, recent_first, LAST_MONTH))
+        if x0 is None or x1 is None:
+            continue
+        rows.append({"장르": name(g_),
+                     "장당 가격 (2019=100)": round(x1["장당 가격"] / x0["장당 가격"] * 100, 1),
+                     "유료만 장당 가격 (2019=100)": round(x1["유료만 장당 가격"] / x0["유료만 장당 가격"] * 100, 1),
+                     "0원 티켓 비중 2019 (%)": round(x0["무료 비중"], 1), "0원 티켓 비중 최근 (%)": round(x1["무료 비중"], 1),
+                     "10만원 이상 비중 2019 (%)": round(x0["고가 비중"], 1), "10만원 이상 비중 최근 (%)": round(x1["고가 비중"], 1)})
+    if rows:
+        st.markdown(f"##### 장르별 비교 (최근 12개월 {window_label(LAST_MONTH)}, 2019년 연간 = 100)")
+        st.dataframe(pd.DataFrame(rows), hide_index=True)
+        st.caption(md("유료만: 0원 티켓을 뺀 예매액 ÷ 예매수. 0원 티켓 비중이 줄면 장당 가격이 함께 오름. "
+                      f"가격대별 통계는 {BAND_DATA_DATE}에 따로 조회해 다른 탭의 값과 소수점 차이가 날 수 있음."))
 
 # ---------------------------------------------------------------- 결론 (탭 아래)
 neg_view = int((in_range(wa_n, "월별", start_ts, end_ts)[genres] < 0).sum().sum()) if genres else 0
@@ -556,7 +577,7 @@ with st.container(border=True):
                       f"장당 가격: 예매액 ÷ 예매수(명목).{cpi_txt}  \n"
                       "비중: 7개 장르 예매액 합계 중 몫.  \n"
                       "성장 기여도: (최근 12개월 − 2019년) 예매액 ÷ 2019년 전체 예매액. 장르별 합이 전체 성장분(%p). 복합·대중무용 분은 표에 없음."
-                      ))   
+                      ))
     for t in sents:
         st.markdown("- " + md(t))
     if not sents:
@@ -567,12 +588,14 @@ with st.expander("이 결론의 한계", expanded=True):
 
 with st.expander("출처와 집계 기준"):
     st.markdown(md(
-        "- **출처:** 예술경영지원센터 공연예술통합전산망(KOPIS) 예매통계 ‘장르별통계’, 월 단위 조회 후 병합.\n"
-        f"- **조회일:** {DATA_DATE} (최종집계 2026.11.26). 통계 갱신에 따라 값이 달라질 수 있음.\n"
-        "- **물가:** 국가데이터처(통계청) 소비자물가지수 총지수(2020=100), 월별.\n"
-        f"- **기간:** 2019.01~{LAST_MONTH.replace('-', '.')}. 2026.11은 11/25까지의 부분 자료라 제외. 2018년 이전은 집계가 불완전해 제외(2018년 연간 공연건수 5,387건).\n"
-        "- **2019년 집계:** 2019.6.25 개정 공연법 시행으로 예매처·제작사의 전송이 의무화됨. 그 전에는 동의한 제작사만 집계(포괄율 약 38%, 2017년 기준).\n"
-        "- **단위:** 예매액은 천원을 억 원으로, 예매수는 만 장으로 환산. 예매액·예매수 모두 예매에서 취소를 뺀 값(예매일자 기준).\n"
-        "- **공연건수:** 월별 합산 시 중복이 생겨 사용하지 않음.\n"
-        "- **장르 분류:** KOPIS가 2023.01 장르를 개편함. 개편 전후의 정의 차이는 미확인.\n"
-        "- **음영 구간:** 국내 첫 확진(2020.01)~거리두기 전면 해제(2022.04). 설명용 참고일이며 분석 기준 아님."))
+        "- 출처: 예술경영지원센터 공연예술통합전산망(KOPIS) 예매통계 ‘장르별통계’, 월 단위 조회 후 병합.\n"
+        f"- 조회일: {DATA_DATE} (최종집계 2026.11.26). 통계 갱신에 따라 값이 달라질 수 있음.\n"
+        f"- 가격대별 통계: KOPIS 예매통계 ‘가격대별통계’, 월 단위 조회 후 병합(조회일 {BAND_DATA_DATE}). 구간: 0원, 3만원 미만, 3~5, 5~7, 7~10, 10~15만원, 15만원 이상. "
+        "‘합계’는 모든 장르 합산(장르별 통계의 합계와 같은 기준).\n"
+        "- 물가: 국가데이터처(통계청) 소비자물가지수 총지수(2020=100), 월별.\n"
+        f"- 기간: 2019.01~{LAST_MONTH.replace('-', '.')}. 2026.11은 11/25까지의 부분 자료라 제외. 2018년 이전은 집계가 불완전해 제외(2018년 연간 공연건수 5,387건).\n"
+        "- 2019년 집계: 2019.6.25 개정 공연법 시행으로 예매처·제작사의 전송이 의무화됨. 그 전에는 동의한 제작사만 집계(포괄율 약 38%, 2017년 기준).\n"
+        "- 단위: 예매액은 천원을 억 원으로, 예매수는 만 장으로 환산. 예매액·예매수 모두 예매에서 취소를 뺀 값(예매일자 기준).\n"
+        "- 공연건수: 월별 합산 시 중복이 생겨 사용하지 않음.\n"
+        "- 장르 분류: KOPIS가 2023.01 장르를 개편함. 개편 전후의 정의 차이는 미확인.\n"
+        "- 음영 구간: 국내 첫 확진(2020.01)~거리두기 전면 해제(2022.04). 설명용 참고일이며 분석 기준 아님."))
