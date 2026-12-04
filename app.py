@@ -523,8 +523,8 @@ with tab_price:
                           "회색 마름모: 전체 공연. 규모가 작은 장르는 기준에 따라 크게 흔들림."))
 
 with tab_band:
-    st.markdown(md("티켓값 상승: 같은 티켓이 비싸졌나, 비싼 티켓이 더 팔렸나? 가격대별 통계로 2019년 연간과 최근 12개월 비교. "
-                   "왼쪽의 장르·기간 선택과 무관하게 2019년 연간 vs 최근 12개월로 고정."))
+    st.markdown(md("티켓값 상승: 가격대별 통계로 2019년 연간과 최근 12개월 비교. "
+                   "장르·기간 선택과 무관 - 2019년 연간 vs 최근 12개월."))
     bd = load_bands()
     recent_first = (pd.Period(LAST_MONTH, freq="M") - 11).strftime("%Y-%m")
     lab0, lab1 = f"{BASE_YEAR}년 연간", window_label(LAST_MONTH)
@@ -543,8 +543,7 @@ with tab_band:
                        f"0원 티켓 {b0['무료 비중']:.0f}% → {b1['무료 비중']:.0f}%."))
         st.plotly_chart(make_band_figure(b0[bview], b1[bview], lab0, lab1,
                                          "티켓 장수 중 비중 (%)" if bview == "장수 비중" else "티켓 금액 중 비중 (%)"))
-        st.caption(md("가격대 구간은 명목 금액이라 물가 때문에 같은 티켓이 윗구간으로 옮겨 간 효과가 섞임. "
-                      "같은 공연이 비싸진 것인지 비싼 공연이 늘어난 것인지는 구분하지 못함."))
+        st.caption(md("가격대 구간은 명목 금액이라 물가 때문에 같은 티켓이 윗구간으로 옮겨 간 효과가 섞임. "))
 
     rows = []
     for g_ in TOTAL + GENRES:
@@ -555,13 +554,12 @@ with tab_band:
         rows.append({"장르": name(g_),
                      "장당 가격 (2019=100)": round(x1["장당 가격"] / x0["장당 가격"] * 100, 1),
                      "유료만 장당 가격 (2019=100)": round(x1["유료만 장당 가격"] / x0["유료만 장당 가격"] * 100, 1),
-                     "0원 티켓 비중 2019 (%)": round(x0["무료 비중"], 1), "0원 티켓 비중 최근 (%)": round(x1["무료 비중"], 1),
-                     "10만원 이상 비중 2019 (%)": round(x0["고가 비중"], 1), "10만원 이상 비중 최근 (%)": round(x1["고가 비중"], 1)})
+                     "2019 0원 티켓 비중 (%)": round(x0["무료 비중"], 1), "최근 0원 티켓 비중 (%)": round(x1["무료 비중"], 1),
+                     "2019 10만원 이상 비중 (%)": round(x0["고가 비중"], 1), "최근 10만원 이상 비중 (%)": round(x1["고가 비중"], 1)})
     if rows:
         st.markdown(f"##### 장르별 비교 (최근 12개월 {window_label(LAST_MONTH)}, 2019년 연간 = 100)")
         st.dataframe(pd.DataFrame(rows), hide_index=True)
-        st.caption(md("유료만: 0원 티켓을 뺀 예매액 ÷ 예매수. 0원 티켓 비중이 줄면 장당 가격이 함께 오름. "
-                      f"가격대별 통계는 {BAND_DATA_DATE}에 따로 조회해 다른 탭의 값과 소수점 차이가 날 수 있음."))
+        st.caption(md("유료만: 0원 티켓을 뺀 예매액 ÷ 예매수. 0원 티켓 비중이 줄면 장당 가격이 함께 오름. "))
 
 # ---------------------------------------------------------------- 결론 (탭 아래)
 neg_view = int((in_range(wa_n, "월별", start_ts, end_ts)[genres] < 0).sum().sum()) if genres else 0
