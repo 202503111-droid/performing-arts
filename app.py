@@ -606,7 +606,7 @@ with st.container(border=True):
         st.markdown("- " + md(t))
     if not sents:
         st.markdown("- 선택 조건에서 요약할 결과 없음. 종료 월과 기간을 확인.")
-with st.expander("이 결론의 한계", expanded=True):
+with st.expander("한계"):
     for t in limit_lines(neg_view, share_ttm):
         st.markdown("- " + md(t))
 
