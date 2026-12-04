@@ -54,7 +54,7 @@ def name(g: str) -> str:
 
 def md(text: str) -> str:
     """마크다운 문장용: ~ 사이의 글자에 취소선이 생기지 않도록 ~를 이스케이프."""
-    return text.replace("~", "\~")
+    return text.replace("~", "\\~")
 
 def qlabel(ts: pd.Timestamp) -> str:
     return f"{ts.year}Q{ts.quarter}"
@@ -297,6 +297,29 @@ def result_sentences(dec, top_inc: str = None) -> list:
                                f"가격(물가 반영) {c['가격(물가 반영)']:.0f}%, 물가 {c['물가 상승']:.0f}%")
     return out
 
+def band_sentences(bd: pd.DataFrame, end_month: str, end_ts: pd.Timestamp, top_inc: str = None) -> list:
+    """티켓값 상승 탭의 결과 문장. 종료 월까지 최근 12개월을 2019년 연간과 비교(장수 기준)."""
+    if end_ts <= pd.Timestamp(f"{BASE_YEAR}-12-01"):
+        return []
+    first = (end_ts - pd.DateOffset(months=11)).strftime("%Y-%m")
+    out = []
+    for g, lead in [("합계", "전체 공연 티켓값 상승의 배경"), (top_inc, f"{name(top_inc) if top_inc else ''}(증가분 1위) 티켓 구성")]:
+        if not g:
+            continue
+        b0 = band_summary(band_profile(bd, g, f"{BASE_YEAR}-01", f"{BASE_YEAR}-12"))
+        b1 = band_summary(band_profile(bd, g, first, end_month))
+        if b0 is None or b1 is None:
+            continue
+        t = f"{lead} (장수 기준): 10만원 이상 티켓 {b0['고가 비중']:.0f}% → {b1['고가 비중']:.0f}%"
+        if g == "합계":
+            t += f", 0원 티켓 {b0['무료 비중']:.0f}% → {b1['무료 비중']:.0f}%"
+            if not pd.isna(b1["유료만 장당 가격"]) and not pd.isna(b0["유료만 장당 가격"]):
+                t += (f". 장당 가격 {b1['장당 가격'] / b0['장당 가격'] * 100:.0f}%, "
+                      f"0원 티켓을 뺀 유료만 {b1['유료만 장당 가격'] / b0['유료만 장당 가격'] * 100:.0f}%")
+        out.append(t)
+    return out
+
+
 def limit_lines(neg_months: int, share: float) -> list:
     return [
         "예매액: 예매일자 기준(공연일 아님), 주최자 수익 아님."
@@ -305,6 +328,7 @@ def limit_lines(neg_months: int, share: float) -> list:
         "2019년 기준이 낮음: 2019.6.25 공연법 개정으로 전송이 의무화됨. 그 전 집계는 불완전해 2019년 상반기가 하반기보다 크게 낮고, 2019년 대비 성장에 집계 확대가 섞임.",
         "물가 반영: 소비자물가지수(총지수) 기준이라 공연 고유의 물가와 다를 수 있음.",
         "장당 가격 상승: 좌석 등급·할인·공연 구성 변화를 포함하므로 가격 인상만을 뜻하지 않음.",
+        "가격대별 해석: 구간이 명목 금액이라 물가로 윗구간에 옮겨 간 티켓이 고가 비중에 섞임. 같은 공연의 인상과 고가 공연의 증가는 구분하지 못함.",
         "월별 변동: 월별 장당 가격은 그 달 판매 공연 구성에 따라 크게 흔들려 12개월 합계로 비교.",
         "규모 차이:" + (f" 대중음악이 7개 장르의 {share:.0f}%." if not pd.isna(share) else "")
         + " 서커스/마술·국악·무용은 소수 공연에도 지수가 크게 흔들려 장르 간 동일 비교는 부적절.",
@@ -523,47 +547,49 @@ with tab_price:
                           "회색 마름모: 전체 공연. 규모가 작은 장르는 기준에 따라 크게 흔들림."))
 
 with tab_band:
-    st.markdown(md("티켓값 상승: 가격대별 통계로 2019년 연간과 최근 12개월 비교. "
-                   "장르·기간 선택과 무관 - 2019년 연간 vs 최근 12개월."))
+    st.markdown(md("티켓값 상승: 가격대별 통계로 2019년 연간과 종료 월까지 최근 12개월 비교. 장르는 아래에서 선택."))
     bd = load_bands()
-    recent_first = (pd.Period(LAST_MONTH, freq="M") - 11).strftime("%Y-%m")
-    lab0, lab1 = f"{BASE_YEAR}년 연간", window_label(LAST_MONTH)
-    c_pick, c_view = st.columns(2)
-    with c_pick:
-        pick = st.selectbox("장르", TOTAL + GENRES, format_func=name, key="band_genre")
-    with c_view:
-        bview = st.radio("보기", ["장수 비중", "금액 비중"], horizontal=True, key="band_view",
-                         help="장수: 판매 장수 중 가격대별 몫. 금액: 판매액 중 가격대별 몫.")
-    b0 = band_summary(band_profile(bd, pick, f"{BASE_YEAR}-01", f"{BASE_YEAR}-12"))
-    b1 = band_summary(band_profile(bd, pick, recent_first, LAST_MONTH))
-    if b0 is None or b1 is None:
-        st.warning("선택한 장르의 가격대 자료가 부족함.")
+    if end_ts <= pd.Timestamp(f"{BASE_YEAR}-12-01"):
+        st.info(need)
     else:
-        st.markdown(md(f"{name(pick)}: 10만원 이상 티켓 {b0['고가 비중']:.0f}% → {b1['고가 비중']:.0f}% (장수 기준), "
-                       f"0원 티켓 {b0['무료 비중']:.0f}% → {b1['무료 비중']:.0f}%."))
-        st.plotly_chart(make_band_figure(b0[bview], b1[bview], lab0, lab1,
-                                         "티켓 장수 중 비중 (%)" if bview == "장수 비중" else "티켓 금액 중 비중 (%)"))
-        st.caption(md("가격대 구간은 명목 금액이라 물가 때문에 같은 티켓이 윗구간으로 옮겨 간 효과가 섞임. "))
+        recent_first = (end_ts - pd.DateOffset(months=11)).strftime("%Y-%m")
+        lab0, lab1 = f"{BASE_YEAR}년 연간", window_label(end)
+        c_pick, c_view = st.columns(2)
+        with c_pick:
+            pick = st.selectbox("장르", TOTAL + GENRES, format_func=name, key="band_genre")
+        with c_view:
+            bview = st.radio("보기", ["장수 비중", "금액 비중"], horizontal=True, key="band_view",
+                             help="장수: 판매 장수 중 가격대별 몫. 금액: 판매액 중 가격대별 몫.")
+        b0 = band_summary(band_profile(bd, pick, f"{BASE_YEAR}-01", f"{BASE_YEAR}-12"))
+        b1 = band_summary(band_profile(bd, pick, recent_first, end))
+        if b0 is None or b1 is None:
+            st.warning("선택한 장르의 가격대 자료가 부족함.")
+        else:
+            st.markdown(md(f"{name(pick)}: 10만원 이상 티켓 {b0['고가 비중']:.0f}% → {b1['고가 비중']:.0f}% (장수 기준), "
+                           f"0원 티켓 {b0['무료 비중']:.0f}% → {b1['무료 비중']:.0f}%."))
+            st.plotly_chart(make_band_figure(b0[bview], b1[bview], lab0, lab1,
+                                             "티켓 장수 중 비중 (%)" if bview == "장수 비중" else "티켓 금액 중 비중 (%)"))
+            st.caption(md("가격대 구간은 명목 금액이라 물가 때문에 같은 티켓이 윗구간으로 옮겨 간 효과가 섞임. "))
 
-    rows = []
-    for g_ in TOTAL + GENRES:
-        x0 = band_summary(band_profile(bd, g_, f"{BASE_YEAR}-01", f"{BASE_YEAR}-12"))
-        x1 = band_summary(band_profile(bd, g_, recent_first, LAST_MONTH))
-        if x0 is None or x1 is None:
-            continue
-        rows.append({"장르": name(g_),
-                     "장당 가격 (2019=100)": round(x1["장당 가격"] / x0["장당 가격"] * 100, 1),
-                     "유료만 장당 가격 (2019=100)": round(x1["유료만 장당 가격"] / x0["유료만 장당 가격"] * 100, 1),
-                     "2019 0원 티켓 비중 (%)": round(x0["무료 비중"], 1), "최근 0원 티켓 비중 (%)": round(x1["무료 비중"], 1),
-                     "2019 10만원 이상 비중 (%)": round(x0["고가 비중"], 1), "최근 10만원 이상 비중 (%)": round(x1["고가 비중"], 1)})
-    if rows:
-        st.markdown(f"##### 장르별 비교 (최근 12개월 {window_label(LAST_MONTH)}, 2019년 연간 = 100)")
-        st.dataframe(pd.DataFrame(rows), hide_index=True)
-        st.caption(md("유료만: 0원 티켓을 뺀 예매액 ÷ 예매수. 0원 티켓 비중이 줄면 장당 가격이 함께 오름. "))
+        rows = []
+        for g_ in TOTAL + GENRES:
+            x0 = band_summary(band_profile(bd, g_, f"{BASE_YEAR}-01", f"{BASE_YEAR}-12"))
+            x1 = band_summary(band_profile(bd, g_, recent_first, end))
+            if x0 is None or x1 is None:
+                continue
+            rows.append({"장르": name(g_),
+                         "장당 가격 (2019=100)": round(x1["장당 가격"] / x0["장당 가격"] * 100, 1),
+                         "유료만 장당 가격 (2019=100)": round(x1["유료만 장당 가격"] / x0["유료만 장당 가격"] * 100, 1),
+                         "2019 0원 티켓 비중 (%)": round(x0["무료 비중"], 1), "최근 0원 티켓 비중 (%)": round(x1["무료 비중"], 1),
+                         "2019 10만원 이상 비중 (%)": round(x0["고가 비중"], 1), "최근 10만원 이상 비중 (%)": round(x1["고가 비중"], 1)})
+        if rows:
+            st.markdown(f"##### 장르별 비교 (최근 12개월 {lab1}, 2019년 연간 = 100)")
+            st.dataframe(pd.DataFrame(rows), hide_index=True)
+            st.caption(md("유료만: 0원 티켓을 뺀 예매액 ÷ 예매수. 0원 티켓 비중이 줄면 장당 가격이 함께 오름. "))
 
 # ---------------------------------------------------------------- 결론 (탭 아래)
 neg_view = int((in_range(wa_n, "월별", start_ts, end_ts)[genres] < 0).sum().sum()) if genres else 0
-sents = result_sentences(dec, top_inc)
+sents = result_sentences(dec, top_inc) + band_sentences(load_bands(), end, end_ts, top_inc)
 with st.container(border=True):
     st.subheader("결론")
     rt = result_table(dec, last12(wa_n, end_ts), wa_n[wa_n.index.year == BASE_YEAR].sum())
