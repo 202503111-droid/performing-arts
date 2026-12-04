@@ -15,9 +15,9 @@ import streamlit as st
 st.set_page_config(page_title="공연예술 장르별 성장 양상", layout="wide")
 
 # ---------------------------------------------------------------- 설정
-DATA_PATH = Path(file).parent / "data" / "kopis_genre_monthly.csv"
-CPI_PATH = Path(file).parent / "data" / "cpi_monthly.csv"
-BAND_PATH = Path(file).parent / "data" / "kopis_price_band_monthly.csv"
+DATA_PATH = Path(__file__).parent / "data" / "kopis_genre_monthly.csv"
+CPI_PATH = Path(__file__).parent / "data" / "cpi_monthly.csv"
+BAND_PATH = Path(__file__).parent / "data" / "kopis_price_band_monthly.csv"
 DATA_DATE = "2026-11-26"       # 자료를 내려받은 날(KOPIS 최종집계 시점)
 BAND_DATA_DATE = "2026-12-04"  # 가격대별 통계를 내려받은 날(장르별 통계와 따로 조회)
 def window_label(end_month):
